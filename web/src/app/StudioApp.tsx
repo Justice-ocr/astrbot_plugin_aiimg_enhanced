@@ -237,6 +237,7 @@ function capabilityForMode(
 }
 
 function CreateView({
+  showStage,
   snapshot,
   scope,
   onScopeChange,
@@ -246,7 +247,9 @@ function CreateView({
   scope: string;
   onScopeChange: (scope: string) => void;
   onSubmitted: () => void;
+  showStage: boolean;
 }) {
+  const [submittedScope, setSubmittedScope] = useState("");
   const [mode, setMode] = useState<CreateMode>("image");
   const [providerId, setProviderId] = useState("");
   const [prompt, setPrompt] = useState(() => (
@@ -336,7 +339,8 @@ function CreateView({
   useEffect(() => () => { uploadSequence.current += 1; }, []);
 
   async function submit() {
-    if (!scope || !prompt.trim() || uploading || referenceError) return;
+    if (submitting || !scope || !prompt.trim() || uploading || referenceError) return;
+    setSubmittedScope("");
     setSubmitting(true);
     setSubmitError("");
     try {
@@ -356,6 +360,7 @@ function CreateView({
       });
       setPrompt("");
       setReferenceAssetIds([]);
+      setSubmittedScope(scope);
       onSubmitted();
     } catch (reason) {
       setSubmitError(reason instanceof Error ? reason.message : "任务提交失败");
@@ -426,6 +431,7 @@ function CreateView({
       </div>
 
       <div className="composer-layout">
+        {showStage && <ArtworkStage key={scope} scope={scope} assets={snapshot.assets} refresh={onSubmitted} />}
         <div className="prompt-editor">
           <label htmlFor="studio-prompt">提示词</label>
           <textarea
@@ -556,6 +562,7 @@ function CreateView({
             <p className="capability-notice">视频会进入统一任务中心并先下载到插件素材；改图和自拍会复用现有图片服务与会话人设。</p>
           )}
           {!scope && <p className="capability-notice">请先选择已有会话，任务结果会写入该会话的历史。</p>}
+          {showStage && scope && submittedScope === scope && <div className="submission-receipt" role="status">任务已提交 · <a href="#/tasks">查看任务进度 →</a></div>}
           {submitError && <p className="task-error">{submitError}</p>}
           {referenceError && <p className="task-error">{referenceError}</p>}
           {providers.length === 0 && (
@@ -896,6 +903,41 @@ function HistoryView({ snapshot }: { snapshot: StudioSnapshot }) {
       </dialog>}
     </section>
   );
+}
+
+function ArtworkStage({ scope, assets, refresh }: { scope: string; assets: StudioAsset[]; refresh: () => void }) {
+  const [selection, select] = useState("");
+  const [zoomed, setZoomed] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const recent = assets.filter(item => scope && item.scope === scope && item.media_type === "image")
+    .sort((a, b) => b.created_at - a.created_at).slice(0, 6);
+  const current = recent.find(item => item.asset_id === selection) || recent[0];
+  return <section className="artwork-stage" aria-label="当前会话素材预览">
+    <div className="stage-caption">
+      <strong>最近素材</strong>
+      <button type="button" className="icon-button" aria-label="刷新最近素材" onClick={() => { select(""); refresh(); }}><RefreshCw size={16} /></button>
+      <a href="#/assets">素材库 ↗</a>
+    </div>
+    {current ? <>
+      <button className="stage-sheet" type="button" aria-label="放大当前素材" onClick={() => { setZoomed(true); dialog.current?.showModal(); }}>
+        <AssetPreview key={current.asset_id} item={current} />
+        <Maximize size={18} />
+      </button>
+      <div className="stage-strip">{recent.map((item, index) => <button type="button" key={item.asset_id}
+        aria-label={`预览最近素材 ${index + 1}`} aria-pressed={current.asset_id === item.asset_id}
+        onClick={() => select(item.asset_id)}><AssetPreview item={item} /></button>)}</div>
+      <dialog className="stage-zoom" ref={dialog} aria-label="素材大图" onClose={() => setZoomed(false)}>
+        {zoomed && <AssetPreview key={current.asset_id} item={current} />}
+        <button type="button" className="icon-button" aria-label="退出大图" onClick={() => dialog.current?.close()}><X size={20} /></button>
+      </dialog>
+    </> : <div className="stage-sheet blank-sheet">
+      <svg viewBox="0 0 300 130" width="300" fill="none" stroke="currentColor" aria-hidden="true">
+        <circle cx="185" cy="48" r="32" fill="currentColor" stroke="none" />
+        <path d="M5 88 69 52 133 88M86 62 136 19 219 88M117 35 135 31 144 36 152 33M169 88 234 50 292 88M15 88H285M46 96H195M204 96H254M125 104H215M147 112H187M55 26q8 0 12 6 6-9 14-9M80 12q6 0 9 4 4-6 10-6" />
+      </svg>
+      <span>{scope ? "当前会话暂无图片" : "选择会话后显示最近图片"}</span>
+    </div>}
+  </section>;
 }
 
 function AssetPreview({ item }: { item: StudioAsset; history?: HistoryItem[] }) {
@@ -3679,7 +3721,20 @@ function SettingsView({ snapshot, onRefresh, appearance, appearanceLoaded, appea
   </section>;
 }
 
+const workspaceStyles = { paper: "A · 原画手帖", action: "B · 动画演出", glass: "C · 透明画室", classic: "经典界面" };
+type WorkspaceStyle = keyof typeof workspaceStyles;
+const styleKey = "aiimg-studio-workspace";
+
 export default function StudioApp() {
+  const [style, setStyle] = useState<WorkspaceStyle>("classic");
+  const initialTheme = useRef("light");
+  function applyStyle(next: WorkspaceStyle) {
+    const saved = readLocalSetting(next === "classic" ? "aiimg-studio-theme" : `${styleKey}-${next}`);
+    const theme = saved || (next === "action" ? "dark" : next === "paper" ? "light" : initialTheme.current);
+    document.documentElement.dataset.theme = theme;
+    setDark(theme === "dark");
+    setStyle(next);
+  }
   const [route, setRoute] = useState<RouteId>("create");
   const [snapshot, setSnapshot] = useState(EMPTY_SNAPSHOT);
   const [loading, setLoading] = useState(true);
@@ -3726,7 +3781,9 @@ export default function StudioApp() {
     };
     onHashChange();
     window.addEventListener("hashchange", onHashChange);
-    setDark(document.documentElement.dataset.theme === "dark");
+    initialTheme.current = document.documentElement.dataset.theme || "light";
+    const saved = readLocalSetting(styleKey);
+    applyStyle(Object.hasOwn(workspaceStyles, saved) ? saved as WorkspaceStyle : "paper");
     void refresh();
     void loadStudioAppearance()
       .then(setAppearance)
@@ -3750,11 +3807,11 @@ export default function StudioApp() {
     const next = !dark;
     setDark(next);
     document.documentElement.dataset.theme = next ? "dark" : "light";
-    writeLocalSetting("aiimg-studio-theme", next ? "dark" : "light");
+    writeLocalSetting(style === "classic" ? "aiimg-studio-theme" : `${styleKey}-${style}`, next ? "dark" : "light");
   }
 
   return (
-    <div className="studio-shell">
+    <div className="studio-shell" data-workspace={style} data-route={route}>
       {appearance.image_data && <div className="studio-background" aria-hidden="true">
         <div className="studio-background-image" style={{ backgroundImage: `url("${appearance.image_data}")` }} />
         <div className="studio-background-mask" style={{ opacity: appearance.mask_opacity }} />
@@ -3768,7 +3825,7 @@ export default function StudioApp() {
         >
           {menuOpen ? <X size={21} /> : <ChevronRight size={21} />}
         </button>
-        <a className="studio-brand" href="#/create">
+        <a className="studio-brand" href="#/create" aria-label="AI绘图站">
           <img className="brand-symbol" src={brandIcon} alt="" />
           <span>AI绘图站</span>
         </a>
@@ -3785,6 +3842,13 @@ export default function StudioApp() {
           <span className="topbar-route-word" aria-hidden="true">{activeRoute.wordmark}</span>
         </span>
         <div className="topbar-actions">
+          <select className="workspace-picker" aria-label="工作台风格" value={style} onChange={event => {
+            const next = event.target.value as WorkspaceStyle;
+            writeLocalSetting(styleKey, next);
+            applyStyle(next);
+          }}>
+            {Object.entries(workspaceStyles).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
           {snapshot.sessions.length > 0 && (
             <select className="session-picker" aria-label="当前会话" value={activeScope} onChange={(event) => changeActiveScope(event.target.value)}>
               {snapshot.sessions.map((session) => (
@@ -3828,6 +3892,8 @@ export default function StudioApp() {
               <a
                 key={item.id}
                 href={routeHref(item.id)}
+                aria-current={route === item.id ? "page" : undefined}
+                onClick={() => setMenuOpen(false)}
                 className={route === item.id ? "active" : ""}
               >
                 <Icon size={19} aria-hidden="true" />
@@ -3859,7 +3925,7 @@ export default function StudioApp() {
           snapshot.config.features?.studio?.enabled === false && route !== "settings" ? (
             <section className="workspace"><h1>Studio 已关闭</h1><button type="button" className="secondary-action" onClick={() => setRoute("settings")}>工作台设置</button></section>
           ) : <>
-            {route === "create" && <CreateView snapshot={snapshot} scope={activeScope} onScopeChange={changeActiveScope} onSubmitted={() => void refresh()} />}
+            {route === "create" && <CreateView showStage={style !== "classic"} snapshot={snapshot} scope={activeScope} onScopeChange={changeActiveScope} onSubmitted={() => void refresh()} />}
             {route === "nai" && <NaiWorkbench snapshot={snapshot} scope={activeScope} onRefresh={() => void refresh()} />}
             {route === "canvas" && <CanvasView snapshot={snapshot} scope={activeScope} onRefresh={refresh} />}
             {route === "assets" && <AssetsView snapshot={snapshot} scope={activeScope} onRefresh={refresh} />}
