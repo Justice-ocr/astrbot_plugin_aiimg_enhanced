@@ -35,6 +35,7 @@ import {
   Video,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { JobVideo, VideoPlayer, Viewer } from "../features/MediaViewer";
 import { GifWorkbench } from "../features/gif/GifWorkbench";
 import { ProviderModelPicker } from "../features/providers/ProviderModelPicker";
 import GifEncodeWorker from "../features/gif/encode.worker?worker&inline";
@@ -369,12 +370,24 @@ function CreateView({
     }
   }
 
+  const [panelWidth, setPanelWidth] = useState(() => Number(readLocalSetting("studio-panel-width")) || 40);
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => {
+    if (!showStage) setDrawer(false);
+    const dismiss = (e: KeyboardEvent) => { if (e.key === "Escape") setDrawer(false); };
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [showStage]);
   async function onReferenceChange(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files || []);
-    if (!files.length) return;
+    event.target.value = "";
+    await addFiles(files);
+  }
+
+  async function addFiles(files: File[]) {
+    if (submitting || uploading || !files.length) return;
     if (files.length + referenceAssetIds.length > referenceLimit) {
       setSubmitError(`最多支持 ${referenceLimit} 张参考图，请先移除多余图片`);
-      event.target.value = "";
       return;
     }
     const sequence = ++uploadSequence.current;
@@ -387,7 +400,6 @@ function CreateView({
     } catch (reason) {
       if (sequence === uploadSequence.current) setSubmitError(reason instanceof Error ? reason.message : "参考图上传失败");
     } finally {
-      event.target.value = "";
       if (sequence === uploadSequence.current) setUploading(false);
     }
   }
@@ -430,7 +442,13 @@ function CreateView({
         ))}
       </div>
 
-      <div className="composer-layout">
+      {showStage && <div className="panel-controls">
+        <label>参数栏宽度 <input type="range" min={34} max={56} value={panelWidth} onChange={event => {
+          setPanelWidth(+event.target.value); writeLocalSetting("studio-panel-width", event.target.value);
+        }} /> {panelWidth}%</label>
+        <button type="button" className="secondary-action" aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>调整参数</button>
+      </div>}
+      <div className="composer-layout" style={{ "--panel-width": `${panelWidth}%` } as React.CSSProperties}>
         {showStage && <ArtworkStage key={scope} scope={scope} assets={snapshot.assets} refresh={onSubmitted} />}
         <div className="prompt-editor">
           <label htmlFor="studio-prompt">提示词</label>
@@ -441,7 +459,9 @@ function CreateView({
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
           />
-          <div className="composer-fields">
+          {showStage && drawer && <button type="button" className="drawer-shade" aria-label="关闭参数面板" onClick={() => setDrawer(false)} />}
+          <div className="composer-fields" data-drawer={showStage && drawer}>
+            {showStage && <button type="button" className="secondary-action drawer-close" onClick={() => setDrawer(false)}>收起参数</button>}
             <select aria-label="应用预设" value="" onChange={(event) => {
               const preset = presets[Number(event.target.value)];
               if (preset && (!prompt.trim() || window.confirm("用此预设替换当前提示词？"))) setPrompt(preset.prompt);
@@ -458,7 +478,9 @@ function CreateView({
               ))}
             </select>
             {(mode === "edit" || mode === "video") && (
-              <label className="file-picker">
+              <label className="file-picker" onDragOver={event => event.preventDefault()} onDrop={event => {
+                event.preventDefault(); void addFiles(Array.from(event.dataTransfer.files));
+              }}>
                 <span>{uploading ? "参考图上传中" : `添加参考图（已选 ${referenceAssetIds.length} 张）`}</span>
                 <span className="file-picker-button">选择图片</span>
                 <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={uploading || submitting || referenceAssetIds.length >= referenceLimit} onChange={(event) => void onReferenceChange(event)} />
@@ -469,7 +491,16 @@ function CreateView({
                 const asset = snapshot.assets.find((item) => item.asset_id === id) || {
                   asset_id: id, scope, media_type: "image", filename: `参考图 ${index + 1}`, created_at: 0,
                 };
-                return <article className="reference-slot" key={`${id}-${index}`}>
+                return <article className="reference-slot" key={`${id}-${index}`} draggable={!submitting && !uploading}
+                  onDragStart={event => event.dataTransfer.setData("text/studio-reference", String(index))}
+                  onDragOver={event => event.preventDefault()} onDrop={event => {
+                    event.preventDefault();
+                    const raw = event.dataTransfer.getData("text/studio-reference");
+                    if (!/^\d+$/.test(raw) || !referenceAssetIds[+raw] || submitting || uploading) return;
+                    const next = [...referenceAssetIds];
+                    next.splice(index, 0, next.splice(+raw, 1)[0]);
+                    setReferenceAssetIds(next);
+                  }}>
                   <AssetPreview item={asset} />
                   <span>{referenceMode === "first_last_frame" ? (index === 0 ? "首帧" : "尾帧") : `参考图 ${index + 1}`}</span>
                   <div className="composer-actions">
@@ -613,8 +644,8 @@ function CreateView({
 }
 
 function TasksView({
-  tasks,
-  jobs,
+  tasks: allTasks,
+  jobs: allJobs,
   onRefresh,
 }: {
   tasks: ManagedTask[];
@@ -657,6 +688,9 @@ function TasksView({
     }
   }
 
+  const [stateFilter, filterState] = useState("");
+  const jobs = allJobs.filter(item => !stateFilter || item.state === stateFilter);
+  const tasks = allTasks.filter(item => !stateFilter || item.state === stateFilter);
   const jobTerminal = new Set(["completed", "partial", "failed", "cancelled"]);
 
   return (
@@ -671,6 +705,10 @@ function TasksView({
           <span className="sr-only">刷新任务</span>
         </button>
       </div>
+      <div className="gallery-filter"><select aria-label="按任务状态筛选" value={stateFilter} onChange={e => filterState(e.target.value)}>
+        <option value="">全部状态</option>
+        {Array.from(new Set([...allJobs, ...allTasks].map(item => item.state).concat(stateFilter ? [stateFilter] : []))).map(state => <option key={state} value={state}>{TASK_LABELS[state] || state}</option>)}
+      </select><span>{jobs.length} 个 Studio 任务 · {tasks.length} 个后台任务</span></div>
       <div className="task-table studio-job-table">
         {jobs.length > 0 && <div className="subsection-heading">Studio 任务</div>}
         {jobs.map((job) => (
@@ -693,6 +731,7 @@ function TasksView({
                   <span className="sr-only">继续查询上游任务</span>
                 </button>
               )}
+              {job.state === "completed" && Boolean(job.result?.video_path) && <JobVideo id={job.id} scope={job.scope} />}
               {job.state === "completed" && Boolean(job.result?.video_path) && (
                 <button type="button" className="icon-button" onClick={() => void downloadStudioJobMedia(job.id, job.scope).catch((reason) => window.alert(reason instanceof Error ? reason.message : "视频下载失败"))}>
                   <Download size={18} />
@@ -865,7 +904,7 @@ function HistoryView({ snapshot }: { snapshot: StudioSnapshot }) {
       <div className="history-grid">
         {!loading && result.items.map((item) => (
           <article className="history-card" key={item.id}>
-            <div className="history-media"><HistoryPreview item={item} /><span className="history-sequence">{item.sequence}</span></div>
+            <button type="button" className="history-media" aria-label={`打开历史图片 ${item.id}`} onClick={() => setSelected(item)}><HistoryPreview item={item} /><span className="history-sequence">{item.sequence}</span></button>
             <div className="history-copy">
               <strong>{item.prompt || "未记录提示词"}</strong>
               <small className="full-umo" title={fullUmo(item)}>{fullUmo(item) || "未记录 UMO"}</small>
@@ -884,7 +923,12 @@ function HistoryView({ snapshot }: { snapshot: StudioSnapshot }) {
       </nav>
       {selected && <dialog ref={dialog} className="history-dialog" aria-labelledby="history-detail-title" onCancel={() => setSelected(null)} onClose={() => setSelected(null)}>
         <div className="panel-heading"><h2 id="history-detail-title">历史详情 · 记录 ID #{selected.id}</h2><button type="button" className="icon-button" aria-label="关闭历史详情" onClick={() => dialog.current?.close()}><X size={18} /></button></div>
-        <div className="history-detail-media"><HistoryPreview item={selected} /></div>
+        <div className="history-detail-media"><HistoryPreview key={selected.id} item={selected} /></div>
+        <div className="timeline">{[-1, 1].map(step => <button type="button" key={step} disabled={result.items.length < 2} onClick={() => {
+          const i = result.items.findIndex(item => item.id === selected.id);
+          setSelected(result.items[(i + step + result.items.length) % result.items.length]);
+          setMessage(""); setError("");
+        }}>{step < 0 ? "上一幅" : "下一幅"}</button>)}</div>
         <dl className="history-details">
           <dt>提示词</dt><dd>{selected.prompt || "未记录"}</dd>
           <dt>实际提示词</dt><dd>{selected.effective_prompt || "未记录"}</dd>
@@ -971,7 +1015,13 @@ function AssetPreview({ item }: { item: StudioAsset; history?: HistoryItem[] }) 
 
 function AssetsView({ snapshot, scope, onRefresh }: { snapshot: StudioSnapshot; scope: string; onRefresh: () => void }) {
   const [busy, setBusy] = useState("");
-  const assets = snapshot.assets;
+  const [assetFilter, setAssetFilter] = useState("");
+  const [assetType, setAssetType] = useState("all");
+  const [viewId, setViewId] = useState("");
+  const assets = snapshot.assets.filter(item => (assetType === "all" || item.media_type === assetType ||
+    (assetType === "pinned" && item.pinned)) && (item.filename || "").toLowerCase().includes(assetFilter.toLowerCase()));
+  const position = assets.findIndex(item => item.asset_id === viewId && item.scope === scope);
+  const current = assets[position];
 
   async function upload(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files || []).slice(0, 12);
@@ -1029,10 +1079,22 @@ function AssetsView({ snapshot, scope, onRefresh }: { snapshot: StudioSnapshot; 
         </label>
       </div>
       {!scope && <p className="capability-notice">请先在创作页选择一个已有会话，素材会按会话隔离。</p>}
+      <div className="gallery-filter">
+        <input type="search" placeholder="按文件名筛选" aria-label="搜索素材" value={assetFilter} onChange={e => setAssetFilter(e.target.value)} />
+        <select aria-label="素材类型" value={assetType} onChange={e => setAssetType(e.target.value)}>
+          <option value="all">全部素材</option><option value="image">图片</option><option value="video">视频</option><option value="pinned">已收藏</option>
+        </select><span>{assets.length} / {snapshot.assets.length}</span>
+      </div>
+      {current && <Viewer title={current.filename} onClose={() => setViewId("")} navigate={step => setViewId(assets[(position + step + assets.length) % assets.length].asset_id)}>
+        {current.media_type === "video" ? <VideoPlayer key={current.asset_id} id={current.asset_id} scope={scope} /> : <AssetPreview key={current.asset_id} item={current} />}
+        <p className="full-umo">{position + 1} / {assets.length} · {fullUmo(current)}</p>
+      </Viewer>}
       <div className="history-grid asset-grid">
         {assets.map((item) => (
           <article className="history-card" key={item.asset_id}>
-            <div className="history-media"><AssetPreview item={item} history={snapshot.history} /></div>
+            <button type="button" className="history-media" aria-label={`打开素材 ${item.filename}`} onClick={() => setViewId(item.asset_id)}>
+              {item.media_type === "video" ? <Play /> : <AssetPreview item={item} history={snapshot.history} />}
+            </button>
             <div className="history-copy">
               <strong>{item.prompt || item.filename}</strong>
               <small className="full-umo" title={fullUmo(item)}>{fullUmo(item) || "未记录 UMO"}</small>
@@ -2979,7 +3041,8 @@ function AgentView({ snapshot, scope, onRefresh }: { snapshot: StudioSnapshot; s
         <button type="button" className="secondary-action" disabled={busy || !scope || !modelId || !goal.trim() || !/^[1-8]$/.test(count) || project?.document.state === "submitted"} onClick={() => void plan()}>{project ? "重新规划" : "生成计划"}</button>
       </fieldset>
       <aside className="runtime-summary">
-        <h2>任务计划</h2>
+        <h2>任务计划 · {tasks.length} 步</h2>
+        {jobs.length > 0 && <progress aria-label="计划已完成任务" max={jobs.length} value={jobs.filter(item => item.state === "completed").length} />}
         <span>{snapshot.sessions.find((session) => session.scope === scope)?.title || scope || "未选择会话"}</span>
         {tasks.map((task, index) => <div className="agent-review" key={index}>
           <strong>{index + 1}. {String(task.prompt || "")}</strong>
@@ -3021,6 +3084,8 @@ function PersonaReferencePreview({ path }: { path: string }) {
 function PersonasView({ snapshot, onRefresh }: { snapshot: StudioSnapshot; onRefresh: () => void }) {
   const [pending, setPending] = useState("");
   const [creating, setCreating] = useState(false);
+  const [portrait, setPortrait] = useState<number | null>(null);
+  const [personaFilter, filterPersonas] = useState("");
   const [selectedId, setSelectedId] = useState(snapshot.personaProfiles[0]?.id || "");
   const [draft, setDraft] = useState<PersonaProfile | null>(null);
   const selected = snapshot.personaProfiles.find((item) => item.id === selectedId);
@@ -3173,7 +3238,8 @@ function PersonasView({ snapshot, onRefresh }: { snapshot: StudioSnapshot; onRef
       <div className="persona-editor-layout">
         <aside className="tool-panel persona-list-panel">
           <div className="panel-heading"><h2>人设库</h2><button type="button" className="secondary-action" onClick={createNew}>新建</button></div>
-          {snapshot.personaProfiles.map((persona) => (
+          <input className="studio-search" type="search" aria-label="搜索人设" placeholder="搜索名称或 ID" value={personaFilter} onChange={e => filterPersonas(e.target.value)} />
+          {snapshot.personaProfiles.filter(persona => `${persona.id} ${persona.name}`.toLowerCase().includes(personaFilter.toLowerCase())).map((persona) => (
             <button type="button" className={selectedId === persona.id ? "persona-picker active" : "persona-picker"} key={persona.id} onClick={() => choose(persona.id)}>
               <strong>{persona.name}</strong><small>{persona.id} · {persona.ref_images.length} 张参考图{persona.active ? " · 全局默认" : ""}</small>
             </button>
@@ -3186,8 +3252,12 @@ function PersonasView({ snapshot, onRefresh }: { snapshot: StudioSnapshot; onRef
             <label className="stack-field"><span>名称</span><input value={draft.name} onChange={(event) => updateDraft({ name: event.target.value })} placeholder="例如 知更鸟" /></label>
             <label className="stack-field"><span>基础提示词</span><textarea rows={4} value={draft.base_prompt} onChange={(event) => updateDraft({ base_prompt: event.target.value })} placeholder="角色外观、气质和长期设定" /></label>
             <div className="panel-heading"><h2>参考图与职责</h2><label className="secondary-action"><ImagePlus size={16} aria-hidden="true" />{pending === "upload" ? "上传中" : "添加参考图"}<input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={(event) => void upload(event)} /></label></div>
+            {portrait !== null && draft.ref_images[portrait] && <Viewer title={`${draft.name || draft.id} · ${portrait + 1}/${draft.ref_images.length}`} onClose={() => setPortrait(null)} navigate={step => setPortrait((portrait + step + draft.ref_images.length) % draft.ref_images.length)}>
+              <PersonaReferencePreview key={draft.ref_images[portrait]} path={draft.ref_images[portrait]} />
+              <p>{draft.ref_roles[draft.ref_images[portrait]] || "identity"}</p>
+            </Viewer>}
             <div className="persona-ref-grid">
-              {draft.ref_images.map((path, index) => <article className="persona-ref-card" key={`${path}-${index}`}><div className="persona-ref-media"><PersonaReferencePreview path={path} /></div><small title={path}>{path.split(/[\\/]/).pop() || path}</small><select value={draft.ref_roles[path] || "identity"} onChange={(event) => updateDraft({ ref_roles: { ...draft.ref_roles, [path]: event.target.value as PersonaReferenceRole } })}>{Object.entries(roleLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><div className="asset-actions"><button type="button" className="icon-button" onClick={() => moveRef(index, -1)} title="前移">←</button><button type="button" className="icon-button" onClick={() => moveRef(index, 1)} title="后移">→</button><button type="button" className="icon-button danger" onClick={() => removeRef(path)} title="移除">×</button></div></article>)}
+              {draft.ref_images.map((path, index) => <article className="persona-ref-card" key={`${path}-${index}`}><button type="button" className="persona-ref-media" aria-label={`查看立绘 ${index + 1}`} onClick={() => setPortrait(index)}><PersonaReferencePreview path={path} /></button><small title={path}>{path.split(/[\\/]/).pop() || path}</small><select value={draft.ref_roles[path] || "identity"} onChange={(event) => updateDraft({ ref_roles: { ...draft.ref_roles, [path]: event.target.value as PersonaReferenceRole } })}>{Object.entries(roleLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><div className="asset-actions"><button type="button" className="icon-button" onClick={() => moveRef(index, -1)} title="前移">←</button><button type="button" className="icon-button" onClick={() => moveRef(index, 1)} title="后移">→</button><button type="button" className="icon-button danger" onClick={() => removeRef(path)} title="移除">×</button></div></article>)}
               {draft.ref_images.length === 0 && <div className="empty-state">暂无参考图</div>}
             </div>
             {draft.id && <button type="button" className="secondary-action danger-action" disabled={pending === "delete"} onClick={() => void remove()}>删除这套人设</button>}
@@ -3265,6 +3335,7 @@ function providerIsConfigured(provider: ProviderConfig): boolean {
 }
 
 function ProvidersView({ snapshot, onRefresh }: { snapshot: StudioSnapshot; onRefresh: () => void }) {
+  const [providerFilter, filterProviders] = useState("");
   const providers = snapshot.config.providers || [];
   const [templatePanelOpen, setTemplatePanelOpen] = useState(false);
   const [templateKey, setTemplateKey] = useState("openai_images");
@@ -3497,9 +3568,10 @@ function ProvidersView({ snapshot, onRefresh }: { snapshot: StudioSnapshot; onRe
     {templatePanelOpen && <section className="provider-template-panel"><div className="subsection-heading"><div><h3>添加服务商</h3><p>选择图片或视频协议模板，并设置唯一 ID。</p></div></div><div className="template-media-switch" role="group" aria-label="模板媒体类型"><button type="button" aria-pressed={templateMedia === "image"} disabled={busy} onClick={() => { setTemplateMedia("image"); setTemplateKey(imageTemplates[0]?.[0] || ""); }}>图片</button><button type="button" aria-pressed={templateMedia === "video"} disabled={busy} onClick={() => { setTemplateMedia("video"); setTemplateKey(videoTemplates[0]?.[0] || ""); }}>视频</button><button type="button" aria-pressed={templateMedia === "nai"} disabled={busy} onClick={() => { setTemplateMedia("nai"); setTemplateKey(naiTemplates[0]?.[0] || ""); }}>NAI</button></div><div className="provider-template-controls"><label className="stack-field"><span>{templateMedia === "nai" ? "NAI" : templateMedia === "video" ? "视频" : "图片"}协议模板</span><select value={availableTemplates.some(([key]) => key === templateKey) ? templateKey : ""} disabled={busy} onChange={(event) => setTemplateKey(event.target.value)}><option value="">选择{templateMedia === "nai" ? "NAI" : templateMedia === "video" ? "视频" : "图片"}协议模板</option>{availableTemplates.map(([key, template]) => <option key={key} value={key}>{key} · {template.label || key}</option>)}</select></label><label className="stack-field"><span>服务商 ID</span><input value={newProviderId} maxLength={120} disabled={busy} placeholder="例如：openai_primary" onChange={(event) => setNewProviderId(event.target.value)} /></label><button type="button" className="primary-action" disabled={busy || !newProviderId.trim() || !templateKey} onClick={() => void createFromTemplate()}><Save size={16} />创建模板</button></div>{error && <p className="form-error" role="alert"><AlertCircle size={16} />{error}</p>}</section>}
     <div className="provider-editor-layout">
       <aside className="provider-list" aria-label="服务商列表">
+        <input className="studio-search" type="search" aria-label="搜索服务商" placeholder="服务商 ID 或模型" value={providerFilter} onChange={e => filterProviders(e.target.value)} />
         <div className="provider-list-heading"><strong>已添加的服务商</strong><span>{providers.length}</span></div>
         {[{ key: "image", label: "图片" }, { key: "video", label: "视频" }, { key: "nai", label: "NAI" }].map((group) => {
-          const members = providers.filter((provider) => (isNaiProvider(provider) ? "nai" : VIDEO_PROVIDER_TYPES.has(inferProviderType(provider)) ? "video" : "image") === group.key);
+          const members = providers.filter((provider) => `${provider.id} ${provider.model || ""}`.toLowerCase().includes(providerFilter.toLowerCase()) && (isNaiProvider(provider) ? "nai" : VIDEO_PROVIDER_TYPES.has(inferProviderType(provider)) ? "video" : "image") === group.key);
           return <section className="provider-category" key={group.key} aria-label={`${group.label}服务商`}><h3 className="provider-category-heading">{group.label}<span>{members.length}</span></h3>
           {members.map((provider) => <button type="button" className={String(provider.id) === selectedId ? "provider-row active" : "provider-row"} key={provider.id} onClick={() => choose(provider)}>
           <span className="provider-mark" aria-hidden="true">{String(provider.id).slice(0, 1).toUpperCase()}</span>
@@ -3661,6 +3733,7 @@ function SettingsView({ snapshot, onRefresh, appearance, appearanceLoaded, appea
   });
   return <section className="workspace settings-workspace">
     <div className="workspace-heading"><div><span className="section-kicker">SETTINGS</span><h1>工作台设置</h1><p>配置功能开关、服务商优先级和运行限制。</p></div></div>
+    <div className="gallery-filter" aria-label="设置定位">{["页面背景", "功能路由", "运行", "网络", "消息", "工作台"].map((label, index) => <button type="button" key={label} className="secondary-action" onClick={() => document.querySelectorAll(".settings-workspace .settings-section")[index]?.scrollIntoView({ block: "start" })}>{label}</button>)}</div>
     <section className="settings-section appearance-section">
       <div className="settings-section-heading"><div><span className="section-kicker">APPEARANCE</span><h2>页面背景</h2></div></div>
       <div className="appearance-controls">
@@ -3777,6 +3850,7 @@ export default function StudioApp() {
   useEffect(() => {
     const onHashChange = () => {
       setRoute(readRoute());
+      document.querySelector(".studio-main")?.scrollTo(0, 0);
       setMenuOpen(false);
     };
     onHashChange();
@@ -3906,11 +3980,15 @@ export default function StudioApp() {
           <img className="brand-symbol small" src={brandIcon} alt="" />
           <div>
             <strong>AIIMG Studio</strong>
-            <small>v4.14.0</small>
+            <small>v5.0.0-rc.1</small>
           </div>
         </div>
       </aside>
 
+      {style !== "classic" && <div className="mobile-tools" role="navigation" aria-label="快捷工作区">
+        {routes.filter(item => ["create", "assets", "tasks", "history"].includes(item.id)).map(item => <a href={routeHref(item.id)} key={item.id} aria-current={item.id === route ? "page" : undefined} onClick={() => setMenuOpen(false)}><item.icon size={18} />{item.label}</a>)}
+        <button type="button" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><FolderOpen size={18} />更多</button>
+      </div>}
       <main className="studio-main">
         {loading && <div className="loading-bar" aria-label="正在加载" />}
         {error ? (

@@ -1,4 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+
+// Render only. Never tokenize or reconstruct the value sent to the API.
+function TagProof({ text }: { text: string }) {
+  return <>{text.split(/(artist:[^,{}\[\]]+|[-+]?\d+(?:\.\d+)?::|::|[{}\[\](),]+)/gi).map((part, i) =>
+    i % 2 ? <mark className={/^artist:/i.test(part) ? "artist-token" : "weight-token"} key={i}>{part}</mark> : part)}</>;
+}
 import "../../styles/nai-workbench.css";
 import { ArrowDown, ArrowRight, BookOpen, Check, Copy, ImagePlus, Layers3, LoaderCircle, Palette, RefreshCw, Save, Settings2, ShieldCheck, Sparkles, Trash2, WandSparkles, X } from "lucide-react";
 import type { ProviderConfig, StudioProject, StudioSnapshot } from "../../api/contracts";
@@ -154,6 +160,7 @@ export function NaiWorkbench({ snapshot, scope, onRefresh }: { snapshot: StudioS
         {legacyDefaults && <details className="nai-legacy"><summary>兼容旧版默认值</summary><p>旧配置未删除。需要时可手动导入，再保存成工作台预设。</p><button type="button" className="nai-button nai-button-soft" disabled={locked} onClick={importLegacy}><RefreshCw size={14} />导入旧服务商默认值</button></details>}
       </section>
       <section className="nai-card nai-tag-editor"><div className="nai-card-heading"><div><Layers3 size={18} /><h2>Tag 编辑器</h2></div><span>逗号与权重原样保留</span></div>
+        <button type="button" className="nai-button proof-link" onClick={() => document.getElementById("tag-review")?.focus()}>检查权重与最终提示词 ↓</button>
         <label className="nai-field nai-artist-field"><span>画师串 <small>ARTIST</small></span><textarea aria-label="画师串" rows={3} value={fields.artist} disabled={locked} spellCheck={false} onChange={(event) => update("artist", event.target.value)} placeholder="artist:your_artist, {{artist:another_artist}}" /><em>使用你确认过的完整画师串；转换模型不会擅自猜测画师。</em></label>
         <label className="nai-field nai-positive-field"><span>正面 Tag <small>{tagCount} 个标签</small></span><textarea aria-label="正面 Tag" rows={7} value={fields.tags} disabled={locked} spellCheck={false} onChange={(event) => update("tags", event.target.value)} placeholder="1girl, blue_eyes, {long_hair}, outdoors, soft_lighting…" /></label>
         <div className="nai-secondary-fields"><label className="nai-field"><span>负面 Tag <small>NEGATIVE</small></span><textarea aria-label="负面 Tag" rows={3} value={fields.negative} disabled={locked} spellCheck={false} onChange={(event) => update("negative", event.target.value)} placeholder="lowres, blurry, bad_hands…" /></label><label className="nai-field"><span>前缀 Tag <small>PREFIX · 可选</small></span><textarea aria-label="前缀 Tag" rows={3} value={fields.prefix} disabled={locked} spellCheck={false} onChange={(event) => update("prefix", event.target.value)} placeholder="可复用的质量、风格等前缀" /></label></div>
@@ -165,9 +172,9 @@ export function NaiWorkbench({ snapshot, scope, onRefresh }: { snapshot: StudioS
         {conversion && <div className="nai-conversion-draft"><div className="nai-draft-heading"><strong><Sparkles size={15} />转换草稿（未生图）</strong><button type="button" className="nai-icon-button" aria-label="丢弃转换草稿" onClick={() => setConversion(null)}><X size={15} /></button></div><pre>{conversion.tags}</pre><button type="button" className="nai-button nai-button-solid" onClick={() => { invalidate(); setFields(conversion); setConversion(null); setStatus("草稿已预填充，请检查后确认。"); }}><ArrowDown size={15} />预填充到编辑区</button></div>}
       </section>
     </div>
-    <aside className="nai-review-column"><section className="nai-card nai-review"><div className="nai-card-heading"><div><ShieldCheck size={18} /><h2>生成前审阅</h2></div></div><p className="nai-caption">这一份内容，就是最终提交的提示词。</p><div className="nai-review-meta"><span>连接<strong>{providerId || "未选择"}</strong></span><span>标签<strong>{tagCount} 个</strong></span></div>
+    <aside id="tag-review" tabIndex={-1} className="nai-review-column"><section className="nai-card nai-review"><div className="nai-card-heading"><div><ShieldCheck size={18} /><h2>生成前审阅</h2></div></div><p className="nai-caption">这一份内容，就是最终提交的提示词。</p><div className="nai-review-meta"><span>连接<strong>{providerId || "未选择"}</strong></span><span>标签<strong>{tagCount} 个</strong></span></div>
       <label className="nai-field"><span>图片尺寸</span><input aria-label="图片尺寸" list="nai-image-sizes" value={size} disabled={locked} onChange={(event) => { invalidate(); setSize(event.target.value); }} placeholder="832x1216" /><datalist id="nai-image-sizes">{sizes.map((value) => <option key={value} value={value} />)}</datalist></label>
-      <div className="nai-review-prompt"><span>最终正面提示词</span><pre>{finalPrompt || "填写画师串和正面 Tag 后，完整提示词将在这里展示。"}</pre></div><div className="nai-review-negative"><span>最终负面 Tag</span><p>{fields.negative || "未指定"}</p></div>
+      <div className="nai-review-prompt"><span>最终正面提示词</span><pre><TagProof text={finalPrompt || "填写画师串和正面 Tag 后，完整提示词将在这里展示。"} /></pre></div><div className="nai-review-negative"><span>最终负面 Tag</span><p><TagProof text={fields.negative || "未指定"} /></p></div>
       <label className={"nai-review-check " + (reviewed ? "is-reviewed" : "")}><input type="checkbox" checked={reviewed} disabled={locked || !fields.tags.trim()} onChange={(event) => setReviewed(event.target.checked)} /><span>已检查画师串、正负面 Tag 和尺寸，确认使用当前内容生图</span></label>
       <button type="button" className="nai-button nai-button-solid nai-generate" disabled={locked || !reviewed || !provider || !scope || !fields.tags.trim()} onClick={() => void generate()}>{busy === "generate" ? <LoaderCircle size={18} className="nai-spinning" /> : <ImagePlus size={18} />}{busy === "generate" ? "正在提交…" : "确认并生成 NAI 图片"}</button><small className="nai-submit-note"><ShieldCheck size={12} />不二次转换 · 不自动追加画师串</small><a className="nai-tasks-link" href="#/tasks">前往任务中心 <ArrowRight size={14} /></a>
     </section></aside></div>

@@ -5,6 +5,7 @@ import "../styles/yukina-shell.css";
 import "../styles/yukina-upstream.css";
 import StudioApp from "./StudioApp";
 import "../styles/workspaces.css";
+import "../styles/studio-tools.css";
 
 const mount = document.getElementById("studio-root");
 

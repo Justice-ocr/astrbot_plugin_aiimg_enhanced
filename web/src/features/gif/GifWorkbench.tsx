@@ -4,10 +4,11 @@ import { createStudioJob, downloadStudioAsset, loadAssetPreview, resumeStudioJob
 import type { StudioSnapshot } from "../../api/contracts";
 import "../../styles/gif-workbench.css";
 
-function GifImage({ id, scope, alt }: { id: string; scope: string; alt: string }) {
+import { GifTimeline } from "../MediaViewer";
+function GifImage({ id, scope, alt, timeline }: { id: string; scope: string; alt: string; timeline?: boolean }) {
   const [src, setSrc] = useState("");
   useEffect(() => { let active = true; setSrc(""); void loadAssetPreview(id, scope).then((value) => { if (active) setSrc(value); }).catch(() => {}); return () => { active = false; }; }, [id, scope]);
-  return src ? <img src={src} alt={alt} /> : <div className="gif-image-loading">读取素材…</div>;
+  return src ? <><img src={src} alt={alt} />{timeline && <GifTimeline src={src} />}</> : <div className="gif-image-loading">读取素材…</div>;
 }
 
 export function GifWorkbench({ snapshot, scope, onRefresh }: { snapshot: StudioSnapshot; scope: string; onRefresh: () => void }) {
@@ -124,7 +125,7 @@ export function GifWorkbench({ snapshot, scope, onRefresh }: { snapshot: StudioS
       {invalid && <p className="error-text" role="alert">当前尺寸最多 {maxFrames} 帧，当前协议最多 {referenceLimit} 张参考图，请调整后生成。</p>}{error && <p className="error-text" role="alert">{error}</p>}
       <button type="button" className="primary-action gif-ai-generate" disabled={busy || uploading || !scope || !providerId || !prompt.trim() || invalid || (duration % 10 !== 0 || duration < 20 || duration > 2000)} onClick={() => void generate()}><Sparkles size={17} />{busy ? "提交中…" : "生成 GIF 动画"}</button><p className="gif-ai-note">生成使用所选服务商余额。提交后可离开页面，任务继续运行；本地取消不保证取消远端计费。相同参数再次点击会查询同一任务，修改参数后才创建新任务。</p>
     </div><aside className="gif-ai-results"><section className="gif-ai-card"><div className="gif-ai-card-title"><Play size={17} /><h2>动画预览</h2>{job && <span className="gif-ai-badge">{{queued:"排队中",running:"生成中",completed:"已完成",failed:"失败",interrupted:"等待继续查询",cancelled:"已取消"}[job.state] || job.state}</span>}</div>
-      <div className="gif-ai-preview">{assetId ? <GifImage key={assetId} id={assetId} scope={scope} alt="GPT Image 2.6 生成的 GIF 动画" /> : <div className="gif-ai-placeholder"><Clapperboard size={44} /><strong>{job && ["queued","running"].includes(job.state) ? "动画正在生成" : "让静态画面动起来"}</strong><p>成片将在这里循环播放，并自动存入素材库。</p></div>}</div>
+      <div className="gif-ai-preview">{assetId ? <GifImage timeline key={assetId} id={assetId} scope={scope} alt="GPT Image 2.6 生成的 GIF 动画" /> : <div className="gif-ai-placeholder"><Clapperboard size={44} /><strong>{job && ["queued","running"].includes(job.state) ? "动画正在生成" : "让静态画面动起来"}</strong><p>成片将在这里循环播放，并自动存入素材库。</p></div>}</div>
       {job?.error && <p className="error-text">{job.error}</p>}{job?.upstream_task_id && <p className="gif-ai-task-id">上游任务：{job.upstream_task_id}</p>}
       <div className="gif-ai-result-actions">{job?.state === "completed" && <button type="button" disabled={busy || uploading || invalid || !prompt.trim() || !providerId} onClick={() => { submission.current = { signature: "", key: "" }; void generate(); }}><Sparkles size={15} />按当前参数再生成一版</button>}{assetId && <button type="button" className="primary-action" onClick={() => void downloadStudioAsset(assetId,"gpt-image-animation.gif",scope).catch((reason) => setError(String(reason)))}><Download size={15} />下载 GIF</button>}{job?.upstream_task_id && ["interrupted","cancelled"].includes(job.state) && <button type="button" disabled={busy} onClick={() => void resume()}><RefreshCw size={15} />继续查询原任务</button>}</div>
     </section><section className="gif-ai-card"><div className="gif-ai-card-title"><h2>本会话动画任务</h2><span>{jobs.length}</span></div><div className="gif-ai-job-list">{jobs.map((item) => <button type="button" key={item.id} className={job?.id === item.id ? "is-active" : ""} onClick={() => setJobId(item.id)}><strong>{item.prompt}</strong><small>{String(item.request?.gif_model || "").replace("gpt-image-2.6-","")} · {String(item.request?.frame_count || "")} 帧 · {{completed:"已完成",running:"生成中",queued:"排队中",failed:"失败",interrupted:"可继续查询",cancelled:"已取消"}[item.state] || item.state}</small></button>)}{!jobs.length && <p className="gif-ai-note">尚未生成动画。</p>}</div></section></aside></div>

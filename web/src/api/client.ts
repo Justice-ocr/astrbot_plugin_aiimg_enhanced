@@ -347,6 +347,27 @@ export async function sliceStudioAsset(payload: Record<string, unknown>): Promis
   return result.items;
 }
 
+export async function previewVideo(id: string, scope: string, job: boolean, signal: AbortSignal, progress: (v: number) => void) {
+  const chunks: BlobPart[] = [];
+  let offset = 0, size = 0, mime = "";
+  do {
+    const data = await requireSuccess<{ chunk: string; mime: string; size: number }>(getBridge().apiGet(
+      job ? "download_job_media" : "get_asset_content", { id, scope, preview: "1", offset: String(offset) },
+    ));
+    if (signal.aborted) throw new Error("已取消");
+    if (!data.chunk || !Number.isSafeInteger(data.size) || data.size > 64 * 1024 * 1024 ||
+      (size && size !== data.size) || !["video/mp4", "video/webm"].includes(data.mime)) throw new Error("视频不可预览");
+    size = data.size;
+    mime = data.mime;
+    const bytes = Uint8Array.from(atob(data.chunk), c => c.charCodeAt(0));
+    if (!bytes.length || offset + bytes.length > size) throw new Error("视频内容已变化，请重新打开");
+    chunks.push(bytes);
+    offset += bytes.length;
+    progress(Math.round(100 * offset / size));
+  } while (offset < size);
+  return new Blob(chunks, { type: mime });
+}
+
 export async function downloadStudioJobMedia(id: string, scope?: string): Promise<void> {
   const bridge = getBridge();
   if (typeof bridge.download !== "function") {

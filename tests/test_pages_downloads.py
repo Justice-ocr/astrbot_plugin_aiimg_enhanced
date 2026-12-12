@@ -100,6 +100,20 @@ async def test_job_video_download_and_path_protection(tmp_path):
     assert response.status_code == 200
     assert await response.get_data() == b"test-video-bytes"
     assert "aiimg-studio-job-1.mp4" in response.headers["Content-Disposition"]
+    query = {"id": "job-1", "scope": scope, "preview": "1"}
+    preview = await client.get("/video", query_string=query)
+    import base64
+    assert base64.b64decode((await preview.get_json())["chunk"]) == video.read_bytes()
+    assert (await client.get("/video", query_string={**query, "offset": "-1"})).status_code == 400
+    job["scope"] = "other"
+    assert (await client.get("/video", query_string=query)).status_code == 403
+    job["scope"] = scope
+    video.write_bytes(b"a" * (512 * 1024) + b"end")
+    tail = await client.get("/video", query_string={**query, "offset": str(512 * 1024)})
+    assert base64.b64decode((await tail.get_json())["chunk"]) == b"end"
+    with video.open("ab") as stream:
+        stream.truncate(64 * 1024 * 1024 + 1)
+    assert (await client.get("/video", query_string=query)).status_code == 413
     outside = tmp_path / "outside.mp4"
     outside.write_bytes(b"not allowed")
     job["result"]["video_path"] = str(outside)

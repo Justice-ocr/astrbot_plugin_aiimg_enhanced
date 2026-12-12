@@ -69,8 +69,8 @@
 [data-workspace]:not([data-workspace=classic]) :is(.history-card,.asset-card,.task-row) {background:none;border-radius:0}
 [data-workspace]:not([data-workspace=classic]) :is(.task-table,.nai-editor-column,.gif-ai-form,.settings-workspace) {gap:4px}
 [data-workspace]:not([data-workspace=classic]) .composer-layout {display:grid;grid-template-columns:minmax(0,1.45fr) minmax(375px,1fr);grid-template-areas:'stage editor' 'stats stats';gap:18px;align-items:start}
-[data-workspace]:not([data-workspace=classic]) .prompt-editor {grid-area:editor;min-width:0;padding:20px}
-[data-workspace]:not([data-workspace=classic]) .runtime-summary {grid-area:stats;min-width:0}
+[data-workspace]:not([data-workspace=classic]) .composer-layout > .prompt-editor {grid-area:editor;min-width:0;padding:20px}
+[data-workspace]:not([data-workspace=classic]) .composer-layout > .runtime-summary {grid-area:stats;min-width:0}
 .artwork-stage {grid-area:stage;display:grid;min-width:0;gap:12px}
 .stage-caption,.stage-strip {display:flex;align-items:center;gap:10px}
 .stage-caption strong {margin-right:auto}
@@ -108,7 +108,7 @@
 [data-workspace=glass] .stage-caption {grid-column:1/-1}
 [data-workspace=glass] .stage-strip {flex-direction:column;max-height:47vh;overflow:auto}
 [data-workspace=glass] .stage-strip button {width:78px;flex-basis:58px}
-[data-workspace=glass] .prompt-editor {width:min(880px,97%);margin:-48px auto 0;z-index:1;backdrop-filter:blur(24px)}
+[data-workspace=glass] .composer-layout > .prompt-editor {width:min(880px,97%);margin:-48px auto 0;z-index:1;backdrop-filter:blur(24px)}
 [data-workspace=glass] #studio-prompt {height:90px;min-height:76px}
 [data-workspace=glass] .stage-sheet>svg:last-child {top:12px}
 [data-workspace=glass] .stage-sheet {height:clamp(320px,42vh,620px);padding-bottom:40px}
@@ -134,7 +134,7 @@
 }
 @media(max-width:880px){
   .studio-shell[data-workspace]:not([data-workspace=classic]) .composer-layout {grid-template-columns:minmax(0,1fr);grid-template-areas:'editor' 'stage' 'stats'}
-  .studio-shell[data-workspace=glass] .prompt-editor {width:100%;margin:0}
+  .studio-shell[data-workspace=glass] .composer-layout > .prompt-editor {width:100%;margin:0}
   [data-workspace=glass] .artwork-stage:has(.stage-strip) {grid-template-columns:minmax(0,1fr)}
   [data-workspace=glass] .stage-strip {flex-direction:row}
   [data-workspace=glass] .stage-strip button {flex-basis:78px}

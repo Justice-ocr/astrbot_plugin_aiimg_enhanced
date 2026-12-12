@@ -513,12 +513,40 @@ class PagesAPIMixin:
                 raise ValueError
         except (OSError, ValueError):
             return jsonify({"success": False, "error": "视频路径无效或已清理"}), 404
+        if request.args.get("preview") == "1":
+            return await self._video_preview_chunk(path, "video/mp4")
         return await send_file(
             path,
             mimetype="video/mp4",
             as_attachment=True,
             attachment_filename=f"aiimg-studio-{job_id}.mp4",
         )
+
+    @staticmethod
+    async def _video_preview_chunk(path, mime):
+        # Pages bridge carries JSON rather than a stream; never expose a local path.
+        import base64
+
+        if mime not in {"video/mp4", "video/webm"}:
+            return jsonify({"success": False, "error": "不支持该视频格式"}), 400
+        try:
+            offset = int(request.args.get("offset", "0"))
+            size = path.stat().st_size
+            if size > 64 * 1024 * 1024:
+                return jsonify({"success": False, "error": "超过 64 MiB，请下载视频查看"}), 413
+            if not 0 <= offset < size:
+                raise ValueError
+
+            def read_chunk():
+                with path.open("rb") as stream:
+                    stream.seek(offset)
+                    return stream.read(512 * 1024)
+
+            chunk = await asyncio.to_thread(read_chunk)
+            return jsonify({"success": True, "size": size, "mime": mime,
+                            "chunk": base64.b64encode(chunk).decode("ascii")})
+        except (OSError, ValueError):
+            return jsonify({"success": False, "error": "视频不可读取或位置无效"}), 400
 
     async def _pages_get_assets(self):
         try:
@@ -615,6 +643,8 @@ class PagesAPIMixin:
         path = await self.studio_assets.content_path(asset_id)
         if path is None:
             return jsonify({"success": False, "error": "素材已清理"}), 404
+        if request.args.get("preview") == "1" and item.get("media_type") == "video":
+            return await self._video_preview_chunk(path, (item.get("metadata") or {}).get("mime_type"))
         return await send_file(
             path,
             mimetype=str((item.get("metadata") or {}).get("mime_type") or "application/octet-stream"),
